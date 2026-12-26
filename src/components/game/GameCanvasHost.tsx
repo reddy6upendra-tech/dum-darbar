@@ -79,5 +79,5 @@ export function GameCanvasHost({
     }
   }, [lastEvent]);
 
-  return <div ref={hostRef} className={`h-full w-full overflow-hidden select-none ${className}`} />;
+  return <div ref={hostRef} className={`h-full w-full overflow-hidden select-none touch-none ${className}`} />;
 }

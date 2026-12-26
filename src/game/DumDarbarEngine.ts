@@ -156,6 +156,8 @@ export class DumDarbarEngine {
   private lastEventTs = 0;
   private scooterPhase = 0;
   private scooterSprite: Container | null = null;
+  private pinchedInGesture = false;
+  private cleanupInputs: (() => void) | null = null;
 
   constructor(host: HTMLElement, callbacks: EngineCallbacks, heroMode = false) {
     this.host = host;
@@ -235,6 +237,8 @@ export class DumDarbarEngine {
 
   public destroy(): void {
     this.destroyed = true;
+    this.cleanupInputs?.();
+    this.cleanupInputs = null;
     this.resizeObserver?.disconnect();
     try {
       this.app.destroy(true, { children: true });
@@ -298,36 +302,115 @@ export class DumDarbarEngine {
     }
   }
 
+  private shouldIgnoreTap(): boolean {
+    return this.pinchedInGesture || this.camera.wasRecentPinch();
+  }
+
   private bindInputs(): void {
     const canvas = this.app.canvas;
+    const activePointers = new Map<number, { x: number; y: number }>();
+
+    const toLocal = (e: PointerEvent | WheelEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    };
+
+    const getPinchMetrics = () => {
+      const pts = Array.from(activePointers.values());
+      const p1 = pts[0];
+      const p2 = pts[1];
+      return {
+        midX: (p1.x + p2.x) / 2,
+        midY: (p1.y + p2.y) / 2,
+        dist: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+      };
+    };
+
     const onDown = (e: PointerEvent) => {
-      canvas.setPointerCapture(e.pointerId);
-      this.camera.onPointerDown(e.clientX, e.clientY);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore unsupported capture
+      }
+      const pt = toLocal(e);
+      activePointers.set(e.pointerId, pt);
+
+      if (activePointers.size === 1) {
+        this.pinchedInGesture = false;
+        this.camera.onPointerDown(pt.x, pt.y);
+      } else if (activePointers.size === 2) {
+        this.pinchedInGesture = true;
+        const { midX, midY, dist } = getPinchMetrics();
+        this.camera.onPinchStart(midX, midY, dist);
+      }
     };
+
     const onMove = (e: PointerEvent) => {
-      this.camera.onPointerMove(e.clientX, e.clientY);
+      if (!activePointers.has(e.pointerId)) return;
+      const pt = toLocal(e);
+      activePointers.set(e.pointerId, pt);
+
+      if (activePointers.size >= 2) {
+        const { midX, midY, dist } = getPinchMetrics();
+        this.camera.onPinchMove(midX, midY, dist);
+      } else if (!this.pinchedInGesture) {
+        this.camera.onPointerMove(pt.x, pt.y);
+      }
     };
+
     const onUp = (e: PointerEvent) => {
+      if (!activePointers.has(e.pointerId)) return;
+      activePointers.delete(e.pointerId);
+
+      if (activePointers.size >= 2) {
+        const { midX, midY, dist } = getPinchMetrics();
+        this.camera.onPinchStart(midX, midY, dist);
+        return;
+      }
+
+      if (activePointers.size === 1 && this.pinchedInGesture) {
+        const remaining = activePointers.values().next().value!;
+        this.camera.onPinchEnd(remaining.x, remaining.y);
+        return;
+      }
+
+      if (this.pinchedInGesture) {
+        this.camera.onPinchEnd();
+        this.pinchedInGesture = false;
+        return;
+      }
+
       const wasTap = this.camera.onPointerUp();
-      if (wasTap && e.button === 0) {
-        const rect = canvas.getBoundingClientRect();
-        const sx = (e.clientX - rect.left - this.worldContainer.x) / this.worldContainer.scale.x;
-        const sy = (e.clientY - rect.top - this.worldContainer.y) / this.worldContainer.scale.y;
+      if (wasTap && e.type !== 'pointercancel' && e.button === 0 && !this.camera.wasRecentPinch()) {
+        const pt = toLocal(e);
+        const sx = (pt.x - this.worldContainer.x) / this.worldContainer.scale.x;
+        const sy = (pt.y - this.worldContainer.y) / this.worldContainer.scale.y;
         const g = screenToGrid(sx, sy);
         if (g.gx >= 0.5 && g.gx <= GRID_COLS - 0.5 && g.gy >= 0.5 && g.gy <= GRID_ROWS - 0.5) {
           this.callbacks.onMoveChef(Number(g.gx.toFixed(2)), Number(g.gy.toFixed(2)));
         }
       }
     };
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      this.camera.zoomBy(e.deltaY > 0 ? 0.9 : 1.1);
+      const pt = toLocal(e);
+      this.camera.zoomBy(e.deltaY > 0 ? 0.9 : 1.1, pt.x, pt.y);
     };
+
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
+
+    this.cleanupInputs = () => {
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
+      canvas.removeEventListener('wheel', onWheel);
+    };
   }
 
   private buildBackdrop(w: number, h: number): void {
@@ -526,7 +609,10 @@ export class DumDarbarEngine {
     if (!this.heroMode) {
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
-      wrap.on('pointertap', () => this.callbacks.onSelectUpgrades());
+      wrap.on('pointertap', () => {
+        if (this.shouldIgnoreTap()) return;
+        this.callbacks.onSelectUpgrades();
+      });
     }
 
     this.depthLayer.addChild(wrap);
@@ -579,7 +665,10 @@ export class DumDarbarEngine {
     if (!this.heroMode) {
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
-      wrap.on('pointertap', () => this.callbacks.onSelectPantry());
+      wrap.on('pointertap', () => {
+        if (this.shouldIgnoreTap()) return;
+        this.callbacks.onSelectPantry();
+      });
     }
     this.addShadow(p.x, p.y + 6, 54, 20, 0.22);
     this.depthLayer.addChild(wrap);
@@ -599,7 +688,10 @@ export class DumDarbarEngine {
       wrap.addChild(badge);
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
-      wrap.on('pointertap', () => this.callbacks.onSelectUpgrades());
+      wrap.on('pointertap', () => {
+        if (this.shouldIgnoreTap()) return;
+        this.callbacks.onSelectUpgrades();
+      });
     }
     this.depthLayer.addChild(wrap);
   }
@@ -701,6 +793,7 @@ export class DumDarbarEngine {
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
       wrap.on('pointertap', (e) => {
+        if (this.shouldIgnoreTap()) return;
         this.callbacks.onSelectHandiSlot(slot, e.global.x, e.global.y);
       });
     }
@@ -740,6 +833,7 @@ export class DumDarbarEngine {
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
       wrap.on('pointertap', (e) => {
+        if (this.shouldIgnoreTap()) return;
         this.callbacks.onSelectFarm(idx, e.global.x, e.global.y);
       });
     }
@@ -785,7 +879,10 @@ export class DumDarbarEngine {
       if (!this.heroMode) {
         wrap.eventMode = 'static';
         wrap.cursor = 'pointer';
-        wrap.on('pointertap', () => this.callbacks.onSelectOrder(order));
+        wrap.on('pointertap', () => {
+          if (this.shouldIgnoreTap()) return;
+          this.callbacks.onSelectOrder(order);
+        });
       }
     }
 
@@ -821,11 +918,17 @@ export class DumDarbarEngine {
       wrap.addChild(b);
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
-      wrap.on('pointertap', () => this.callbacks.onSelectOrder(takeaway));
+      wrap.on('pointertap', () => {
+        if (this.shouldIgnoreTap()) return;
+        this.callbacks.onSelectOrder(takeaway);
+      });
     } else if (!this.heroMode) {
       wrap.eventMode = 'static';
       wrap.cursor = 'pointer';
-      wrap.on('pointertap', () => this.callbacks.onSelectDelivery());
+      wrap.on('pointertap', () => {
+        if (this.shouldIgnoreTap()) return;
+        this.callbacks.onSelectDelivery();
+      });
     }
 
     this.addShadow(p.x, p.y + 8, 48, 18, 0.22);
