@@ -1,0 +1,17 @@
+{
+  "name": "Dum Darbar — Hyderabadi Biryani Co-op",
+  "short_name": "Dum Darbar",
+  "description": "Multiplayer 2.5D isometric Hyderabadi Biryani game with friends.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#2B1B12",
+  "theme_color": "#2B1B12",
+  "icons": [
+    {
+      "src": "/assets/sprites/station_bhatti_handi.webp",
+      "sizes": "420x420",
+      "type": "image/webp"
+    }
+  ]
+}

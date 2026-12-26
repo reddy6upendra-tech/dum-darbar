@@ -1,0 +1,19 @@
+{
+  "sprites": {
+    "char_chef_sprite": "/assets/sprites/char_chef_sprite.webp",
+    "char_customer_sprite": "/assets/sprites/char_customer_sprite.webp",
+    "prop_bougainvillea_tree": "/assets/sprites/prop_bougainvillea_tree.webp",
+    "prop_dining_table": "/assets/sprites/prop_dining_table.webp",
+    "prop_farm_bed": "/assets/sprites/prop_farm_bed.webp",
+    "prop_pantry_rack": "/assets/sprites/prop_pantry_rack.webp",
+    "shop_tier1_cart": "/assets/sprites/shop_tier1_cart.webp",
+    "shop_tier3_courtyard": "/assets/sprites/shop_tier3_courtyard.webp",
+    "shop_tier5_palace": "/assets/sprites/shop_tier5_palace.webp",
+    "station_bhatti_handi": "/assets/sprites/station_bhatti_handi.webp",
+    "station_chai_samovar": "/assets/sprites/station_chai_samovar.webp",
+    "station_scooter_bay": "/assets/sprites/station_scooter_bay.webp"
+  },
+  "backdrops": {
+    "charminar_hero": "/assets/backdrops/charminar_hero.webp"
+  }
+}
