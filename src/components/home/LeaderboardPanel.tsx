@@ -34,7 +34,7 @@ export function LeaderboardPanel({ onJoinShopCode }: { onJoinShopCode: (code: st
             </h2>
           </div>
           <p className="mt-0.5 text-xs font-medium text-[#6B4A34]">
-            Top co-op biryani houses across Hyderabad · Live rankings
+            Top co-op biryani houses across Hyderabad · Live rankings · Serve your first order to appear
           </p>
         </div>
 
