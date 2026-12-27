@@ -6,7 +6,7 @@ import { ParchmentCard } from '../common/ParchmentCard';
 import { BrassButton } from '../common/BrassButton';
 
 export function FarmPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { shop, equipment, plots, catalogCrops, plantCrop, waterCrop, harvestCrop } = useShopStore();
+  const { shop, equipment, plots, catalogCrops, plantCrop, waterCrop, harvestCrop, harvestAllCrops } = useShopStore();
   const [now, setNow] = useState(Date.now());
   const [selectedPlot, setSelectedPlot] = useState<number>(1);
 
@@ -29,6 +29,9 @@ export function FarmPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
   const planterLvl = equipment.find((e) => e.equipment_key === 'farm_planters')?.level ?? 1;
   const maxPlots = Math.min(6, 2 + planterLvl);
+  const readyPlotCount = plots.filter(
+    (p) => p.plot_index < maxPlots && p.crop_key && p.completes_at && new Date(p.completes_at).getTime() <= now
+  ).length;
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Deccan Herb Terrace" className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A0E07]/70 p-4 backdrop-blur-sm">
@@ -41,9 +44,16 @@ export function FarmPanel({ open, onClose }: { open: boolean; onClose: () => voi
           <Sprout className="h-5 w-5" />
           <span className="text-xs font-extrabold uppercase tracking-wider">Deccan Rooftop Terrace</span>
         </div>
-        <h2 className="mt-0.5 font-[var(--font-display)] text-2xl font-bold text-[#2B1B12]">
-          Herb & Spice Planters
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+          <h2 className="mt-0.5 font-[var(--font-display)] text-2xl font-bold text-[#2B1B12]">
+            Herb & Spice Planters
+          </h2>
+          {readyPlotCount >= 1 && (
+            <BrassButton size="sm" variant="emerald" onClick={() => void harvestAllCrops()}>
+              <Sparkles className="h-3.5 w-3.5" /> Harvest All ({readyPlotCount})
+            </BrassButton>
+          )}
+        </div>
         <p className="mt-1 text-xs text-[#6B4A34]">
           Grow fresh Pudina, Mirchi, Onions & Kesar even while offline. Friends can water to boost speed by 25%!
         </p>

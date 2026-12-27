@@ -79,6 +79,15 @@ export interface Festival {
   ends_at: string;
 }
 
+export interface ShopDecor {
+  awning: 'saffron' | 'terracotta' | 'emerald' | 'indigo' | 'ivory';
+  lantern: 'gold' | 'amber' | 'rose' | 'moonlight';
+  rug: 'royal_teal' | 'crimson' | 'saffron' | 'emerald';
+}
+
+export type HandoverStatus = 'none' | 'owner_run' | 'pending_handover' | 'handed_over';
+export type FeedbackCategory = 'bug' | 'idea' | 'balance' | 'praise';
+
 export interface Shop {
   id: string;
   shop_code: string;
@@ -105,9 +114,65 @@ export interface Shop {
   active_rush_wave: number;
   last_rush_summary?: RushSummary | null;
   chotu_until: string | null;
+  chotu_perm_level?: number;
   invite_locked: boolean;
+  is_public?: boolean;
+  is_quick_start?: boolean;
+  parent_shop_id?: string | null;
+  branch_slot?: number | null;
+  branch_city?: string | null;
+  handover_status?: HandoverStatus;
+  royalty_earned?: number;
+  royalty_paid_out?: number;
+  decor?: ShopDecor;
+  streak_days?: number;
+  last_streak_date?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ShopContract {
+  id: string;
+  shop_id: string;
+  contract_date: string;
+  title: string;
+  recipe_key: string;
+  target_qty: number;
+  progress_qty: number;
+  reward_rupees: number;
+  reward_xp: number;
+  claimed: boolean;
+  created_at: string;
+}
+
+export interface OpenKitchenEntry {
+  shop_id: string;
+  shop_code: string;
+  name: string;
+  tagline: string;
+  emblem: ShopEmblem;
+  tier: number;
+  plates_served: number;
+  member_count: number;
+  online_count: number;
+  active_rush: boolean;
+}
+
+export interface BranchSummary {
+  id: string;
+  shop_code: string;
+  name: string;
+  emblem: ShopEmblem;
+  tier: number;
+  plates_served: number;
+  total_revenue: number;
+  owner_id: string;
+  owner_name: string;
+  member_count: number;
+  branch_slot: number;
+  branch_city: string;
+  handover_status: HandoverStatus;
+  royalty_paid_out: number;
 }
 
 export interface ShopMember {
@@ -248,6 +313,9 @@ export interface LeaderboardEntry {
   plates_served: number;
   member_count: number;
   season_points: number;
+  is_parent_house?: boolean;
+  branch_count?: number;
+  royalty_earned?: number;
   updated_at: string;
 }
 

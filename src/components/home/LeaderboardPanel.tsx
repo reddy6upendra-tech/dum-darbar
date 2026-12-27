@@ -124,6 +124,11 @@ export function LeaderboardPanel({ onJoinShopCode }: { onJoinShopCode: (code: st
                   <span className="rounded-md bg-[#1F6E6C]/12 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#144D4C]">
                     T{shop.tier} · {tierName.split(' ')[0]}
                   </span>
+                  {shop.is_parent_house && (
+                    <span className="rounded-md bg-[#E89B25]/25 px-1.5 py-0.5 text-[10px] font-extrabold text-[#8E5610]">
+                      👑 Empire ({shop.branch_count ?? 1})
+                    </span>
+                  )}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-medium text-[#6B4A34]">
                   <span className="font-[var(--font-mono)] text-[#8E6522]">{shop.shop_code}</span>

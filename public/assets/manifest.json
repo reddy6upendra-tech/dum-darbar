@@ -2,10 +2,12 @@
   "sprites": {
     "char_chef_sprite": "/assets/sprites/char_chef_sprite.webp",
     "char_customer_sprite": "/assets/sprites/char_customer_sprite.webp",
+    "prop_archway_gate": "/assets/sprites/prop_archway_gate.webp",
     "prop_bougainvillea_tree": "/assets/sprites/prop_bougainvillea_tree.webp",
     "prop_dining_table": "/assets/sprites/prop_dining_table.webp",
     "prop_farm_bed": "/assets/sprites/prop_farm_bed.webp",
     "prop_pantry_rack": "/assets/sprites/prop_pantry_rack.webp",
+    "prop_sister_plot": "/assets/sprites/prop_sister_plot.webp",
     "shop_tier1_cart": "/assets/sprites/shop_tier1_cart.webp",
     "shop_tier3_courtyard": "/assets/sprites/shop_tier3_courtyard.webp",
     "shop_tier5_palace": "/assets/sprites/shop_tier5_palace.webp",

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Trophy, KeyRound, Plus, X, ArrowRight, ShieldAlert } from 'lucide-react';
+import { Trophy, KeyRound, Plus, X, ArrowRight, ShieldAlert, Zap, Globe, Loader2 } from 'lucide-react';
 import { useLeaderboardStore } from '../../state/useLeaderboardStore';
 import { useAuthStore } from '../../state/useAuthStore';
+import { supabase, extractEdgeError } from '../../lib/supabase';
 import { EMBLEM_META, formatRupees } from '../../lib/constants';
 import { GameCanvasHost } from '../game/GameCanvasHost';
 import { LeaderboardPanel } from './LeaderboardPanel';
 import { CreateShopModal } from './CreateShopModal';
 import { JoinShopModal } from './JoinShopModal';
+import { OpenKitchensModal } from './OpenKitchensModal';
 import { BrassButton } from '../common/BrassButton';
 import { SoundControls } from '../common/SoundControls';
 
@@ -28,12 +30,40 @@ const NOOP_CALLBACKS = {
 
 export function HomePage({ initialJoinCode, onEnterShop }: HomePageProps) {
   const { festival, myShops, entries, fetchLeaderboard, fetchMyShops, fetchActiveFestival } = useLeaderboardStore();
-  const { anonDisabled } = useAuthStore();
+  const { anonDisabled, displayName, avatarVariant, initSession } = useAuthStore();
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(Boolean(initialJoinCode));
+  const [openListOpen, setOpenListOpen] = useState(false);
   const [lbOpen, setLbOpen] = useState(false);
   const [shopsOpen, setShopsOpen] = useState(false);
   const [joinCode, setJoinCode] = useState(initialJoinCode ?? '');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickError, setQuickError] = useState<string | null>(null);
+
+  const handleTryNow = async () => {
+    setQuickError(null);
+    setQuickBusy(true);
+    const uid = await initSession();
+    if (!uid) {
+      setQuickBusy(false);
+      setQuickError('Could not start guest session. Check connection.');
+      return;
+    }
+    const { data, error } = await supabase.functions.invoke('create-shop', {
+      body: {
+        mode: 'quick_start',
+        displayName: displayName || 'Chef',
+        avatarVariant,
+      },
+    });
+    setQuickBusy(false);
+    const shopId = (data as { shop?: { id?: string }; error?: string })?.shop?.id;
+    if (error || !shopId) {
+      setQuickError((data as { error?: string })?.error ?? (await extractEdgeError(error, 'Could not launch instant kitchen.')));
+      return;
+    }
+    onEnterShop(shopId);
+  };
 
   useEffect(() => {
     void fetchLeaderboard();
@@ -119,22 +149,48 @@ export function HomePage({ initialJoinCode, onEnterShop }: HomePageProps) {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <BrassButton variant="saffron" size="lg" onClick={() => setCreateOpen(true)} className="min-w-[172px]">
-              <Plus className="h-5 w-5" />
+          {quickError && (
+            <div className="rounded-xl border border-[#C75D3B] bg-[#3E2416]/95 px-3 py-2 text-xs font-semibold text-[#FFD7C8]">
+              {quickError}
+            </div>
+          )}
+
+          <BrassButton
+            variant="saffron"
+            size="lg"
+            disabled={quickBusy}
+            onClick={() => void handleTryNow()}
+            className="w-full max-w-[356px] shadow-[0_10px_28px_rgba(232,155,37,0.45)]"
+          >
+            {quickBusy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Zap className="h-5 w-5" />}
+            {quickBusy ? 'Steaming Your First Handi…' : 'Try Now — Instant Kitchen'}
+          </BrassButton>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <BrassButton variant="wood" size="md" onClick={() => setCreateOpen(true)} className="min-w-[140px]">
+              <Plus className="h-4 w-4" />
               Create Shop
             </BrassButton>
             <BrassButton
               variant="teal"
-              size="lg"
+              size="md"
               onClick={() => {
                 setJoinCode('');
                 setJoinOpen(true);
               }}
-              className="min-w-[172px]"
+              className="min-w-[125px]"
             >
-              <KeyRound className="h-5 w-5" />
-              Join Shop
+              <KeyRound className="h-4 w-4" />
+              Join
+            </BrassButton>
+            <BrassButton
+              variant="emerald"
+              size="md"
+              onClick={() => setOpenListOpen(true)}
+              className="min-w-[140px]"
+            >
+              <Globe className="h-4 w-4" />
+              Open Kitchens
             </BrassButton>
           </div>
 
@@ -235,6 +291,14 @@ export function HomePage({ initialJoinCode, onEnterShop }: HomePageProps) {
         onClose={() => setJoinOpen(false)}
         onJoined={(id) => {
           setJoinOpen(false);
+          onEnterShop(id);
+        }}
+      />
+      <OpenKitchensModal
+        open={openListOpen}
+        onClose={() => setOpenListOpen(false)}
+        onJoined={(id) => {
+          setOpenListOpen(false);
           onEnterShop(id);
         }}
       />

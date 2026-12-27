@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { X, ArrowUpCircle, Sparkles } from 'lucide-react';
+import { X, ArrowUpCircle, Sparkles, Bot } from 'lucide-react';
 import { useShopStore } from '../../state/useShopStore';
-import { computeUpgradeCost, formatRupees, SECTOR_INFO, TIER_INFO } from '../../lib/constants';
+import { CHOTU_UPGRADES, computeUpgradeCost, formatRupees, MAX_TIER, SECTOR_INFO, TIER_INFO } from '../../lib/constants';
 import type { SectorKey } from '../../lib/types';
 import { ParchmentCard } from '../common/ParchmentCard';
 import { BrassButton } from '../common/BrassButton';
@@ -33,15 +33,17 @@ function tierSprite(tier: number): string {
 }
 
 export function UpgradesPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { shop, equipment, catalogEquipment, upgradeEquipment } = useShopStore();
+  const { shop, equipment, catalogEquipment, upgradeEquipment, upgradeSmartChotu } = useShopStore();
   const [sector, setSector] = useState<SectorKey>('kitchen');
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   if (!open || !shop) return null;
 
   const tierInfo = TIER_INFO[shop.tier] ?? TIER_INFO[1];
-  const nextTierInfo = shop.tier < 5 ? TIER_INFO[shop.tier + 1] : null;
+  const nextTierInfo = shop.tier < MAX_TIER ? TIER_INFO[shop.tier + 1] : null;
   const items = catalogEquipment.filter((e) => e.sector_key === sector);
+  const chotuLvl = shop.chotu_perm_level ?? 0;
+  const nextChotu = CHOTU_UPGRADES.find((c) => c.level === chotuLvl + 1);
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Shop Upgrades" className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A0E07]/70 p-3 backdrop-blur-sm sm:p-4">
@@ -150,6 +152,41 @@ export function UpgradesPanel({ open, onClose }: { open: boolean; onClose: () =>
               </div>
             );
           })}
+
+          {sector === 'kitchen' && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#1F6E6C]/45 bg-[#1F6E6C]/8 p-3 sm:flex-nowrap">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#1F6E6C] text-[#FBF3E4] shadow">
+                  <Bot className="h-6 w-6" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-[var(--font-display)] text-sm font-bold text-[#2B1B12]">
+                      Smart Chotu (Permanent Apprentice)
+                    </span>
+                    <span className="rounded-md bg-[#225A45]/15 px-2 py-0.5 text-[10px] font-extrabold text-[#1B4A38]">
+                      Lv.{chotuLvl}/3
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[#3B5958]">
+                    {nextChotu ? nextChotu.perk : 'Maxed! Auto-seals waiting handis & fans coals continuously.'}
+                  </p>
+                </div>
+              </div>
+              <BrassButton
+                size="sm"
+                variant={nextChotu && shop.rupees >= nextChotu.cost ? 'teal' : 'ghost'}
+                disabled={!nextChotu || shop.rupees < nextChotu.cost || busyKey === 'smart_chotu'}
+                onClick={async () => {
+                  setBusyKey('smart_chotu');
+                  await upgradeSmartChotu();
+                  setBusyKey(null);
+                }}
+              >
+                {nextChotu ? `Lv.${nextChotu.level} · ${formatRupees(nextChotu.cost)}` : 'MAX'}
+              </BrassButton>
+            </div>
+          )}
         </div>
       </ParchmentCard>
     </div>

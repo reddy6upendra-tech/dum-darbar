@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase, extractEdgeError } from '../lib/supabase';
 import { audioEngine } from '../audio/AudioEngine';
+import { triggerHaptic } from '../lib/haptics';
 import type {
+  BranchSummary,
   CatalogCrop,
   CatalogEquipment,
   CatalogIngredient,
@@ -10,6 +12,7 @@ import type {
   CookingJob,
   CustomerOrder,
   FarmPlot,
+  FeedbackCategory,
   Festival,
   FloatingToast,
   LedgerEntry,
@@ -17,6 +20,8 @@ import type {
   RushSummary,
   SectorKey,
   Shop,
+  ShopContract,
+  ShopDecor,
   ShopEquipment,
   ShopInventoryItem,
   ShopMember,
@@ -44,6 +49,8 @@ interface ShopState {
   orders: CustomerOrder[];
   tasks: TaskItem[];
   ledger: LedgerEntry[];
+  contract: ShopContract | null;
+  branches: BranchSummary[];
   festival: Festival | null;
 
   catalogIngredients: CatalogIngredient[];
@@ -94,6 +101,18 @@ interface ShopState {
   harvestCrop: (plotIndex: number) => Promise<boolean>;
   startRushWave: () => Promise<boolean>;
   hireChotu: () => Promise<boolean>;
+  upgradeSmartChotu: () => Promise<boolean>;
+  harvestAllCrops: () => Promise<boolean>;
+  restockLowItems: (threshold?: number) => Promise<boolean>;
+  setShopVisibility: (isPublic: boolean) => Promise<boolean>;
+  claimQuickStartShop: (name: string, tagline: string, emblem: string, passkey?: string) => Promise<boolean>;
+  updateShopDecor: (decor: ShopDecor) => Promise<boolean>;
+  claimDailyStreak: () => Promise<boolean>;
+  ensureDailyContract: () => Promise<void>;
+  claimDailyContract: () => Promise<boolean>;
+  submitFeedback: (category: FeedbackCategory, message: string) => Promise<boolean>;
+  refreshBranches: () => Promise<void>;
+  handoverBranch: (branchShopId: string, targetPlayerId: string) => Promise<boolean>;
   setMemberRole: (targetPlayerId: string, role: ShopRole) => Promise<boolean>;
   addTask: (taskType: string, note: string, priority: number) => Promise<boolean>;
   updateTaskStatus: (taskId: string, status: 'open' | 'claimed' | 'done') => Promise<boolean>;
@@ -113,6 +132,8 @@ export const useShopStore = create<ShopState>((set, get) => ({
   orders: [],
   tasks: [],
   ledger: [],
+  contract: null,
+  branches: [],
   festival: null,
   catalogIngredients: [],
   catalogRecipes: [],
@@ -195,6 +216,7 @@ export const useShopStore = create<ShopState>((set, get) => ({
       loading: false,
       error: null,
     });
+    void get().refreshBranches();
   },
 
   loadShop: async (shopId, myPlayer) => {
@@ -360,20 +382,26 @@ export const useShopStore = create<ShopState>((set, get) => ({
       void supabase.rpc('sync_shop_state', { p_shop_id: id }).then(() => get().refreshShopData());
     }, 10_000);
 
-    // Chotu Apprentice helper loop (only acts if hired!)
+    // Chotu Apprentice helper loop (active if hired temporarily OR permanently upgraded!)
     const chotuTimer = window.setInterval(() => {
       const s = get().shop;
-      if (!s || !s.chotu_until || new Date(s.chotu_until) <= new Date()) return;
+      const permActive = (s?.chotu_perm_level ?? 0) >= 1;
+      const tempActive = Boolean(s?.chotu_until && new Date(s.chotu_until) > new Date());
+      if (!s || (!permActive && !tempActive)) return;
       void supabase.rpc('chotu_assist', { p_shop_id: s.id }).then(({ data }) => {
-        const res = data as { active?: boolean; fanned_slot?: number | null } | null;
+        const res = data as { active?: boolean; fanned_slot?: number | null; sealed_slot?: number | null } | null;
         if (res?.fanned_slot !== null && res?.fanned_slot !== undefined) {
           set({ lastEngineEvent: { type: 'fan_burst', slot: res.fanned_slot, timestamp: Date.now() } });
+          void get().refreshShopData();
+        } else if (res?.sealed_slot !== null && res?.sealed_slot !== undefined) {
+          set({ lastEngineEvent: { type: 'parda_sealed', slot: res.sealed_slot, timestamp: Date.now() } });
           void get().refreshShopData();
         }
       });
     }, 8_000);
 
     set({ channel, pollTimer, chotuTimer });
+    void get().ensureDailyContract();
     return true;
   },
 
@@ -389,6 +417,8 @@ export const useShopStore = create<ShopState>((set, get) => ({
       chotuTimer: null,
       shopId: null,
       shop: null,
+      contract: null,
+      branches: [],
       onlineChefs: [],
       error: null,
       tierUpBanner: null,
@@ -499,6 +529,7 @@ export const useShopStore = create<ShopState>((set, get) => ({
       return false;
     }
     audioEngine.playSealThump();
+    triggerHaptic('seal');
     set({ lastEngineEvent: { type: 'parda_sealed', slot, timestamp: Date.now() } });
     get().pushToast('Parda sealed! Dum fire is glowing 🔥', 'gold');
     await get().refreshShopData();
@@ -524,8 +555,10 @@ export const useShopStore = create<ShopState>((set, get) => ({
     audioEngine.playFanEmber();
     if (res.stage === 'ready') {
       audioEngine.playDumReveal();
+      triggerHaptic('ready');
       get().pushToast('Dum Ready! Aroma fills the courtyard! ✨', 'gold');
     } else {
+      triggerHaptic('tap');
       get().pushToast(`Fanned coals! -${res.cut_secs ?? 4}s cook time`, 'gold');
     }
     set({
@@ -563,19 +596,32 @@ export const useShopStore = create<ShopState>((set, get) => ({
       get().pushToast(error.message, 'terracotta');
       return false;
     }
-    const res = data as { payout: number; tip: number; combo_mult: number; relay_count?: number; rating: number; tiered_up: boolean; new_tier: number };
+    const res = data as {
+      payout: number;
+      tip: number;
+      combo_mult: number;
+      relay_count?: number;
+      coop_bonus?: boolean;
+      royalty_bonus?: number;
+      rating: number;
+      tiered_up: boolean;
+      new_tier: number;
+    };
     audioEngine.playCoinCombo(res.combo_mult);
+    triggerHaptic('serve');
     set({
       lastEngineEvent: { type: 'order_served', slot: tableSlot, amount: res.payout, timestamp: Date.now() },
       ...(res.tiered_up ? { tierUpBanner: res.new_tier } : {}),
     });
     if (res.tiered_up) audioEngine.playUpgradeFanfare();
     const relayTag = (res.relay_count ?? 0) > 0 ? ` · Relay ×${res.relay_count}!` : '';
+    const coopTag = res.coop_bonus ? ' · +25% Co-op!' : '';
+    const royTag = (res.royalty_bonus ?? 0) > 0 ? ` · +₹${res.royalty_bonus} sent to Parent House` : '';
     get().pushToast(
-      `Shandaar! +₹${res.payout} (${res.rating}★${res.combo_mult > 1 ? ` · ×${res.combo_mult}` : ''}${relayTag})`,
+      `Shandaar! +₹${res.payout} (${res.rating}★${res.combo_mult > 1 ? ` · ×${res.combo_mult}` : ''}${relayTag}${coopTag}${royTag})`,
       'gold'
     );
-    await get().refreshShopData();
+    await Promise.all([get().refreshShopData(), get().ensureDailyContract()]);
     return true;
   },
 
@@ -683,6 +729,7 @@ export const useShopStore = create<ShopState>((set, get) => ({
       return false;
     }
     audioEngine.playUpgradeFanfare();
+    triggerHaptic('rush');
     audioEngine.stopAmbientGroove();
     audioEngine.startAmbientGroove(true);
     get().pushToast('RUSH WAVE LIVE! Serve fast for Jugalbandi ×2 tips! 🔥', 'gold');
@@ -696,12 +743,220 @@ export const useShopStore = create<ShopState>((set, get) => ({
     const { error } = await supabase.rpc('hire_chotu', { p_shop_id: shopId });
     if (error) {
       audioEngine.playError();
+      triggerHaptic('error');
       get().pushToast(error.message, 'terracotta');
       return false;
     }
     audioEngine.playCoinCombo(1);
+    triggerHaptic('serve');
     get().pushToast('Chotu joined for 10 min! He fans the slowest handis automatically.', 'emerald');
     await get().refreshShopData();
+    return true;
+  },
+
+  upgradeSmartChotu: async () => {
+    const shopId = get().shopId;
+    if (!shopId) return false;
+    const { data, error } = await supabase.rpc('upgrade_smart_chotu', { p_shop_id: shopId });
+    if (error) {
+      audioEngine.playError();
+      triggerHaptic('error');
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    const res = data as { level: number };
+    audioEngine.playUpgradeFanfare();
+    triggerHaptic('serve');
+    get().pushToast(`Smart Chotu upgraded to permanent Lv.${res.level}!`, 'gold');
+    await get().refreshShopData();
+    return true;
+  },
+
+  harvestAllCrops: async () => {
+    const shopId = get().shopId;
+    if (!shopId) return false;
+    const { data, error } = await supabase.rpc('harvest_all_crops', { p_shop_id: shopId });
+    if (error) {
+      audioEngine.playError();
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    const res = data as { harvested: number; total_qty: number };
+    if (res.harvested === 0) {
+      get().pushToast('No plots are ready to harvest yet.', 'info');
+      return false;
+    }
+    audioEngine.playCoinCombo(1.5);
+    triggerHaptic('ready');
+    get().pushToast(`Harvested ${res.harvested} plots (+${res.total_qty} fresh ingredients)!`, 'emerald');
+    await get().refreshShopData();
+    return true;
+  },
+
+  restockLowItems: async (threshold = 4) => {
+    const shopId = get().shopId;
+    if (!shopId) return false;
+    const { data, error } = await supabase.rpc('restock_low_items', { p_shop_id: shopId, p_threshold: threshold });
+    if (error) {
+      audioEngine.playError();
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    const res = data as { bought: number; spent: number };
+    if (res.bought === 0) {
+      get().pushToast('Pantry is already stocked (or treasury needs more ₹).', 'info');
+      return false;
+    }
+    audioEngine.playTap();
+    triggerHaptic('tap');
+    get().pushToast(`Restocked ${res.bought} low items (-₹${res.spent})!`, 'emerald');
+    await get().refreshShopData();
+    return true;
+  },
+
+  setShopVisibility: async (isPublic) => {
+    const shopId = get().shopId;
+    if (!shopId) return false;
+    const { error } = await supabase.rpc('set_shop_visibility', { p_shop_id: shopId, p_is_public: isPublic });
+    if (error) {
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    get().pushToast(
+      isPublic ? 'Kitchen is now Open! Solo players can jump in to help.' : 'Kitchen is now Private (passkey-only).',
+      isPublic ? 'emerald' : 'gold'
+    );
+    await get().refreshShopData();
+    return true;
+  },
+
+  claimQuickStartShop: async (name, tagline, emblem, passkey) => {
+    const shopId = get().shopId;
+    if (!shopId) return false;
+    const { error } = await supabase.rpc('claim_quick_start_shop', {
+      p_shop_id: shopId,
+      p_name: name.trim(),
+      p_tagline: tagline.trim() || 'Fresh Kacchi Dum, Sealed with Love',
+      p_emblem: emblem,
+    });
+    if (error) {
+      audioEngine.playError();
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    if (passkey && passkey.trim().length >= 4) {
+      const { error: pkErr } = await supabase.functions.invoke('rotate-passkey', {
+        body: { shopId, newPasskey: passkey.trim() },
+      });
+      if (pkErr) {
+        get().pushToast(await extractEdgeError(pkErr, 'Shop saved, but passkey update failed.'), 'terracotta');
+      }
+    }
+    audioEngine.playUpgradeFanfare();
+    triggerHaptic('serve');
+    get().pushToast(`"${name.trim()}" is saved & live on the Leaderboard!`, 'gold');
+    await get().refreshShopData();
+    return true;
+  },
+
+  updateShopDecor: async (decor) => {
+    const shopId = get().shopId;
+    if (!shopId) return false;
+    const { error } = await supabase.rpc('update_shop_decor', { p_shop_id: shopId, p_decor: decor });
+    if (error) {
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    audioEngine.playTap();
+    get().pushToast('Courtyard decor updated live! ✨', 'gold');
+    await get().refreshShopData();
+    return true;
+  },
+
+  claimDailyStreak: async () => {
+    const shopId = get().shopId;
+    if (!shopId) return false;
+    const { data, error } = await supabase.rpc('claim_daily_streak', { p_shop_id: shopId });
+    if (error) {
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    const res = data as { already_claimed?: boolean; streak_days?: number; rupees?: number; xp?: number };
+    if (res.already_claimed) return false;
+    audioEngine.playUpgradeFanfare();
+    triggerHaptic('serve');
+    get().pushToast(`Day ${res.streak_days} Streak! +₹${res.rupees} & +${res.xp} XP`, 'gold');
+    await get().refreshShopData();
+    return true;
+  },
+
+  ensureDailyContract: async () => {
+    const shopId = get().shopId;
+    if (!shopId) return;
+    const { data, error } = await supabase.rpc('ensure_daily_contract', { p_shop_id: shopId });
+    if (!error && data) {
+      set({ contract: data as ShopContract });
+    }
+  },
+
+  claimDailyContract: async () => {
+    const shopId = get().shopId;
+    if (!shopId) return false;
+    const { data, error } = await supabase.rpc('claim_daily_contract', { p_shop_id: shopId });
+    if (error) {
+      audioEngine.playError();
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    const res = data as { reward_rupees: number; reward_xp: number };
+    audioEngine.playUpgradeFanfare();
+    triggerHaptic('serve');
+    get().pushToast(`Contract Complete! +₹${res.reward_rupees} & +${res.reward_xp} XP`, 'gold');
+    await Promise.all([get().refreshShopData(), get().ensureDailyContract()]);
+    return true;
+  },
+
+  submitFeedback: async (category, message) => {
+    const shopId = get().shopId;
+    const { error } = await supabase.rpc('submit_feedback', {
+      p_shop_id: shopId,
+      p_category: category,
+      p_message: message.trim(),
+    });
+    if (error) {
+      audioEngine.playError();
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    audioEngine.playTap();
+    get().pushToast('Shukriya! Your feedback reached the dev team.', 'emerald');
+    return true;
+  },
+
+  refreshBranches: async () => {
+    const shopId = get().shopId;
+    if (!shopId) return;
+    const { data, error } = await supabase.rpc('get_adjacent_branches', { p_shop_id: shopId });
+    if (!error && data) {
+      set({ branches: data as BranchSummary[] });
+    }
+  },
+
+  handoverBranch: async (branchShopId, targetPlayerId) => {
+    const { data, error } = await supabase.rpc('handover_branch_shop', {
+      p_branch_shop_id: branchShopId,
+      p_target_player_id: targetPlayerId,
+    });
+    if (error) {
+      audioEngine.playError();
+      get().pushToast(error.message, 'terracotta');
+      return false;
+    }
+    const res = data as { new_owner: string };
+    audioEngine.playUpgradeFanfare();
+    triggerHaptic('rush');
+    get().pushToast(`Handed over to ${res.new_owner}! +10% bonus royalties active! 👑`, 'gold');
+    await Promise.all([get().refreshShopData(), get().refreshBranches()]);
     return true;
   },
 

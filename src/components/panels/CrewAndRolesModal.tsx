@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Users, Copy, Check, Lock, Crown, CheckSquare, Plus } from 'lucide-react';
+import { X, Users, Copy, Check, Lock, Crown, CheckSquare, Plus, MessageCircle, Globe } from 'lucide-react';
 import { useShopStore } from '../../state/useShopStore';
 import { useAuthStore } from '../../state/useAuthStore';
 import { supabase, extractEdgeError } from '../../lib/supabase';
@@ -11,7 +11,7 @@ import { BrassButton } from '../common/BrassButton';
 const ASSIGNABLE_ROLES: ShopRole[] = ['dum_master', 'prep_chef', 'runner', 'buyer'];
 
 export function CrewAndRolesModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { shop, members, tasks, setMemberRole, addTask, updateTaskStatus, pushToast } = useShopStore();
+  const { shop, members, tasks, onlineChefs, setMemberRole, setShopVisibility, addTask, updateTaskStatus, pushToast } = useShopStore();
   const { userId } = useAuthStore();
   const [copied, setCopied] = useState(false);
   const [newTask, setNewTask] = useState('');
@@ -33,6 +33,11 @@ export function CrewAndRolesModal({ open, onClose }: { open: boolean; onClose: (
     } catch {
       pushToast(`Invite code: ${shop.shop_code}`, 'info');
     }
+  };
+
+  const shareWhatsApp = () => {
+    const text = `Join my biryani kitchen "${shop.name}" in Dum Darbar! Code: ${shop.shop_code}\n${inviteUrl}${shop.is_public ? '\n(Open Kitchen — no passkey needed!)' : ''}`;
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   };
 
   const handleRotatePasskey = async () => {
@@ -78,23 +83,53 @@ export function CrewAndRolesModal({ open, onClose }: { open: boolean; onClose: (
           {shop.name} Crew
         </h2>
 
+        {/* Co-op Tip Active Banner */}
+        {onlineChefs.length >= 2 && (
+          <div className="mt-3 rounded-xl border border-[#225A45]/45 bg-[#E6F4EC] px-3 py-2 text-xs font-extrabold text-[#1B4A38]">
+            🤝 {onlineChefs.length} chefs online right now — +25% Co-op Tip Bonus ACTIVE!
+          </div>
+        )}
+
         {/* Invite box */}
         <div className="mt-4 rounded-2xl border-2 border-[#1F6E6C]/45 bg-[#1F6E6C]/8 p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#144D4C]">
-                Shop Code (Share + Passkey privately)
+                Shop Code ({shop.is_public ? 'Open Kitchen' : 'Share + Passkey privately'})
               </div>
               <div className="font-[var(--font-mono)] text-xl font-extrabold tracking-widest text-[#2B1B12]">
                 {shop.shop_code}
               </div>
             </div>
-            <BrassButton size="sm" variant="teal" onClick={() => void copyInvite()}>
-              {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copied ? 'Copied!' : 'Copy Invite Link'}
-            </BrassButton>
+            <div className="flex flex-wrap gap-1.5">
+              <BrassButton size="sm" variant="emerald" onClick={shareWhatsApp}>
+                <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+              </BrassButton>
+              <BrassButton size="sm" variant="teal" onClick={() => void copyInvite()}>
+                {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copied ? 'Copied!' : 'Copy Link'}
+              </BrassButton>
+            </div>
           </div>
           <div className="mt-2 truncate font-[var(--font-mono)] text-[11px] text-[#3B5958]">{inviteUrl}</div>
+
+          {isOwner && (
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#1F6E6C]/20 pt-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#144D4C]">
+                <Globe className="h-4 w-4" />
+                <span>Open Kitchen (let solo visitors help without passkey)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void setShopVisibility(!shop.is_public)}
+                className={`rounded-full px-3 py-1 text-[10px] font-extrabold uppercase transition ${
+                  shop.is_public ? 'bg-[#225A45] text-[#FBF3E4]' : 'bg-[#4E2F1E]/15 text-[#4E2F1E]'
+                }`}
+              >
+                {shop.is_public ? 'ON' : 'OFF'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Crew roster & MVP analytics */}

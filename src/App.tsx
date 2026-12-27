@@ -43,6 +43,7 @@ export function App() {
       <ShopView
         shopId={route.shopId}
         onGoHome={() => navigate('/', { page: 'home' })}
+        onNavigateShop={(id) => navigate(`/shop/${id}`, { page: 'shop', shopId: id })}
       />
     );
   }

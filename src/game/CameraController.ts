@@ -30,7 +30,13 @@ export class CameraController {
   private lastPinchDist = 0;
   private lastPinchEndAt = 0;
   private movedDist = 0;
-  private readonly bounds: CameraBounds = { minX: -720, maxX: 720, minY: -860, maxY: 80 };
+  private bounds: CameraBounds = { minX: -720, maxX: 720, minY: -860, maxY: 80 };
+
+  public setEmpireMode(expanded: boolean): void {
+    this.bounds = expanded
+      ? { minX: -1280, maxX: 820, minY: -1020, maxY: 120 }
+      : { minX: -720, maxX: 720, minY: -860, maxY: 80 };
+  }
 
   constructor(container: Container) {
     this.container = container;

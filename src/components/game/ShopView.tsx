@@ -20,6 +20,12 @@ import { FarmPanel } from '../panels/FarmPanel';
 import { UpgradesPanel } from '../panels/UpgradesPanel';
 import { CrewAndRolesModal } from '../panels/CrewAndRolesModal';
 import { LedgerModal } from '../panels/LedgerModal';
+import { ClaimShopModal } from '../panels/ClaimShopModal';
+import { ContractsModal } from '../panels/ContractsModal';
+import { DecorModal } from '../panels/DecorModal';
+import { BranchModal } from '../panels/BranchModal';
+import { ShareShopCardModal } from '../panels/ShareShopCardModal';
+import { FeedbackModal } from '../panels/FeedbackModal';
 import { BrassButton } from '../common/BrassButton';
 import { ParchmentCard } from '../common/ParchmentCard';
 import { RotateDevicePrompt } from '../common/RotateDevicePrompt';
@@ -29,9 +35,10 @@ const TOUR_STORAGE_KEY = 'dum_darbar_tour_done_v2';
 interface ShopViewProps {
   shopId: string;
   onGoHome: () => void;
+  onNavigateShop?: (shopId: string) => void;
 }
 
-export function ShopView({ shopId, onGoHome }: ShopViewProps) {
+export function ShopView({ shopId, onGoHome, onNavigateShop }: ShopViewProps) {
   const { userId, displayName, avatarVariant, initSession } = useAuthStore();
   const {
     shop,
@@ -39,6 +46,8 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
     jobs,
     plots,
     orders,
+    branches,
+    contract,
     onlineChefs,
     festival,
     loading,
@@ -53,6 +62,8 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
     setActiveSector,
     serveOrder,
     hireChotu,
+    harvestAllCrops,
+    claimDailyStreak,
     broadcastMove,
     dismissTierUp,
     dismissRushSummary,
@@ -67,6 +78,13 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
   const [upgradesOpen, setUpgradesOpen] = useState(false);
   const [crewOpen, setCrewOpen] = useState(false);
   const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [claimPrompted, setClaimPrompted] = useState(false);
+  const [contractsOpen, setContractsOpen] = useState(false);
+  const [decorOpen, setDecorOpen] = useState(false);
+  const [branchSlotOpen, setBranchSlotOpen] = useState<number | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [focusSignal, setFocusSignal] = useState<{ key: SectorKey; seq: number } | null>(null);
   const [tourStep, setTourStep] = useState<number | null>(null);
   const posRef = useRef({ gx: 5.5, gy: 5.0 });
@@ -127,6 +145,14 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
     else if (tourStep === 2 && jobs.some((j) => j.fan_count >= 1 || j.stage === 'ready')) setTourStep(3);
   }, [jobs, tourStep]);
 
+  // Prompt Quick-Start ("Try Now") players to name & save their kitchen after their 1st served plate!
+  useEffect(() => {
+    if (shop?.is_quick_start && shop.plates_served >= 1 && !claimPrompted) {
+      setClaimPrompted(true);
+      setClaimOpen(true);
+    }
+  }, [shop?.is_quick_start, shop?.plates_served, claimPrompted]);
+
   const finishTour = () => {
     setTourStep(null);
     try {
@@ -143,11 +169,12 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
       jobs,
       plots,
       orders,
+      branches,
       onlineChefs,
       festival,
       myPlayerId: userId,
     }),
-    [shop, equipment, jobs, plots, orders, onlineChefs, festival, userId]
+    [shop, equipment, jobs, plots, orders, branches, onlineChefs, festival, userId]
   );
 
   const callbacks = useMemo(
@@ -182,6 +209,10 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
       onSelectUpgrades: () => {
         audioEngine.playTap();
         setUpgradesOpen(true);
+      },
+      onSelectBranch: (slot: number) => {
+        audioEngine.playTap();
+        setBranchSlotOpen(slot);
       },
       onMoveChef: (gx: number, gy: number) => {
         posRef.current = { gx, gy };
@@ -256,6 +287,42 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
         </div>
       </div>
 
+      {/* Quick-action floating pills (Streak / Save Quick-Start / Harvest All / Co-op Bonus) */}
+      <div className="pointer-events-none fixed bottom-20 right-3 z-20 flex flex-col items-end gap-1.5 sm:right-4">
+        {shop?.is_quick_start && (
+          <button
+            type="button"
+            onClick={() => setClaimOpen(true)}
+            className="pointer-events-auto rounded-full border-2 border-[#FFE27A] bg-[#B4690E] px-3 py-1.5 text-[11px] font-extrabold text-[#FBF3E4] shadow-lg"
+          >
+            💾 Save Shop Name
+          </button>
+        )}
+        {shop && shop.last_streak_date !== new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10) && (
+          <button
+            type="button"
+            onClick={() => void claimDailyStreak()}
+            className="pointer-events-auto rounded-full border-2 border-[#FFE27A] bg-[#2B1B12]/95 px-3 py-1.5 text-[11px] font-extrabold text-[#FFE27A] shadow-lg"
+          >
+            🎁 Claim Daily Gift
+          </button>
+        )}
+        {plots.filter((p) => p.crop_key && p.completes_at && new Date(p.completes_at).getTime() <= Date.now()).length >= 2 && (
+          <button
+            type="button"
+            onClick={() => void harvestAllCrops()}
+            className="pointer-events-auto rounded-full border-2 border-[#86EFAC] bg-[#1B4A38]/95 px-3 py-1.5 text-[11px] font-extrabold text-[#E8F8F0] shadow-lg"
+          >
+            ✨ Harvest All Herbs
+          </button>
+        )}
+        {onlineChefs.length >= 2 && (
+          <div className="rounded-full border border-[#86EFAC]/70 bg-[#1B4A38]/90 px-3 py-1 text-[10px] font-extrabold text-[#86EFAC] shadow">
+            🤝 +25% Co-op Tips
+          </div>
+        )}
+      </div>
+
       <SectorNavBar
         onOpenHandi={() => {
           setActiveSector('kitchen');
@@ -281,7 +348,13 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
         onOpenCrew={() => setCrewOpen(true)}
         onOpenLedger={() => setLedgerOpen(true)}
         onHireChotu={() => void hireChotu()}
+        onOpenContracts={() => setContractsOpen(true)}
+        onOpenDecor={() => setDecorOpen(true)}
+        onOpenBranches={() => setBranchSlotOpen(1)}
+        onOpenShareCard={() => setShareOpen(true)}
+        onOpenFeedback={() => setFeedbackOpen(true)}
         onReplayTour={() => setTourStep(0)}
+        contractBadge={Boolean(contract && !contract.claimed && contract.progress_qty >= contract.target_qty)}
       />
 
       {/* On-Canvas Radial Action Menu */}
@@ -380,6 +453,21 @@ export function ShopView({ shopId, onGoHome }: ShopViewProps) {
       <UpgradesPanel open={upgradesOpen} onClose={() => setUpgradesOpen(false)} />
       <CrewAndRolesModal open={crewOpen} onClose={() => setCrewOpen(false)} />
       <LedgerModal open={ledgerOpen} onClose={() => setLedgerOpen(false)} />
+      <ClaimShopModal open={claimOpen} onClose={() => setClaimOpen(false)} />
+      <ContractsModal open={contractsOpen} onClose={() => setContractsOpen(false)} />
+      <DecorModal open={decorOpen} onClose={() => setDecorOpen(false)} />
+      <BranchModal
+        open={branchSlotOpen !== null}
+        slot={branchSlotOpen ?? 1}
+        onClose={() => setBranchSlotOpen(null)}
+        onVisitBranch={(bid) => {
+          setBranchSlotOpen(null);
+          if (onNavigateShop) onNavigateShop(bid);
+          else window.location.assign(`/shop/${bid}`);
+        }}
+      />
+      <ShareShopCardModal open={shareOpen} onClose={() => setShareOpen(false)} />
+      <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
     </div>
   );
 }

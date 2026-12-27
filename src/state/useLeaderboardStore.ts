@@ -1,30 +1,35 @@
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
-import type { Festival, LeaderboardEntry, MyShopSummary } from '../lib/types';
+import type { Festival, LeaderboardEntry, MyShopSummary, OpenKitchenEntry } from '../lib/types';
 
 export type LeaderboardTab = 'season_points' | 'total_revenue' | 'rating_avg' | 'best_rush_streak';
 
 interface LeaderboardState {
   entries: LeaderboardEntry[];
+  openKitchens: OpenKitchenEntry[];
   myShops: MyShopSummary[];
   festival: Festival | null;
   tab: LeaderboardTab;
   search: string;
   loading: boolean;
+  openLoading: boolean;
   setTab: (tab: LeaderboardTab) => void;
   setSearch: (q: string) => void;
   fetchLeaderboard: (tab?: LeaderboardTab) => Promise<void>;
+  fetchOpenKitchens: () => Promise<void>;
   fetchMyShops: () => Promise<void>;
   fetchActiveFestival: () => Promise<void>;
 }
 
 export const useLeaderboardStore = create<LeaderboardState>((set, get) => ({
   entries: [],
+  openKitchens: [],
   myShops: [],
   festival: null,
   tab: 'season_points',
   search: '',
   loading: false,
+  openLoading: false,
 
   setTab: (tab) => {
     set({ tab });
@@ -56,6 +61,16 @@ export const useLeaderboardStore = create<LeaderboardState>((set, get) => ({
       set({ entries: data as LeaderboardEntry[], loading: false });
     } else {
       set({ loading: false });
+    }
+  },
+
+  fetchOpenKitchens: async () => {
+    set({ openLoading: true });
+    const { data, error } = await supabase.rpc('list_open_kitchens');
+    if (!error && data) {
+      set({ openKitchens: data as OpenKitchenEntry[], openLoading: false });
+    } else {
+      set({ openLoading: false });
     }
   },
 

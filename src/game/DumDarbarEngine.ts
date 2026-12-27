@@ -8,11 +8,15 @@ import {
 } from 'pixi.js';
 import {
   ARCHETYPE_META,
+  BRANCH_SLOTS,
+  DECOR_PRESETS,
+  EMBLEM_META,
   RECIPE_EMOJI,
   ROLE_INFO,
   SECTOR_INFO,
 } from '../lib/constants';
 import type {
+  BranchSummary,
   CookingJob,
   CustomerOrder,
   FarmPlot,
@@ -44,6 +48,7 @@ export interface EngineCallbacks {
   onSelectOrder: (order: CustomerOrder) => void;
   onSelectDelivery: () => void;
   onSelectUpgrades: () => void;
+  onSelectBranch?: (slot: number) => void;
   onMoveChef: (gx: number, gy: number) => void;
 }
 
@@ -53,6 +58,7 @@ export interface EngineSnapshot {
   jobs: CookingJob[];
   plots: FarmPlot[];
   orders: CustomerOrder[];
+  branches?: BranchSummary[];
   onlineChefs: PresenceChef[];
   festival: Festival | null;
   myPlayerId: string | null;
@@ -146,6 +152,7 @@ export class DumDarbarEngine {
   private chefVisuals = new Map<string, ChefVisual>();
   private chotuVisual: ChefVisual | null = null;
   private lastTierRendered = 0;
+  private lastRugKey = '';
   private stationNodes: DiegeticRingRef[] = [];
   private steamTimer = 0;
   private ringTickTimer = 0;
@@ -461,6 +468,7 @@ export class DumDarbarEngine {
         const isDining = gx >= 3 && gx <= 8 && gy >= 6 && gy <= 9;
         const isFarm = gx >= 0 && gx <= 3 && gy >= 6 && gy <= 10;
         const isRoad = gx >= 9 || gy >= 10;
+        const rugPreset = DECOR_PRESETS.rug.find((r) => r.key === (this.snapshot.shop?.decor?.rug ?? 'royal_teal')) ?? DECOR_PRESETS.rug[0];
 
         let fill = (gx + gy) % 2 === 0 ? 0xe7d1ac : 0xdcc196;
         let stroke = 0xb99362;
@@ -471,8 +479,8 @@ export class DumDarbarEngine {
         } else if (isFarm) {
           fill = (gx + gy) % 2 === 0 ? 0x608547 : 0x55783f;
           stroke = 0x3b5629;
-        } else if (isDining && tier >= 3) {
-          fill = (gx + gy) % 2 === 0 ? 0xf7edd9 : 0x265c57;
+        } else if (isDining && (tier >= 3 || rugPreset.key !== 'royal_teal')) {
+          fill = (gx + gy) % 2 === 0 ? 0xf7edd9 : rugPreset.colorNum;
           stroke = 0xb4945e;
         } else if (isKitchen) {
           fill = (gx + gy) % 2 === 0 ? 0xdcb388 : 0xd1a475;
@@ -530,16 +538,24 @@ export class DumDarbarEngine {
     this.stationNodes = [];
 
     const tier = this.snapshot.shop?.tier ?? (this.heroMode ? 3 : 1);
-    if (tier !== this.lastTierRendered) {
+    const rugKey = this.snapshot.shop?.decor?.rug ?? 'royal_teal';
+    if (tier !== this.lastTierRendered || rugKey !== this.lastRugKey) {
       this.lastTierRendered = tier;
+      this.lastRugKey = rugKey;
       this.buildGround();
     }
+
+    const showBranches = !this.heroMode && (tier >= 4 || (this.snapshot.branches?.length ?? 0) > 0);
+    this.camera.setEmpireMode(showBranches);
 
     const glowSpots: Array<{ x: number; y: number; radius: number; color: number; baseAlpha: number; phase: number }> = [];
 
     this.placeShopBuilding(tier, glowSpots);
     this.placeDecorTrees();
     this.placePantryVault();
+    if (showBranches) {
+      this.placeAdjacentBranches(tier, glowSpots);
+    }
 
     const unlockedHandis = this.heroMode ? 4 : Math.min(6, 1 + this.getEquipLevel('handi_slots'));
     HANDI_COORDS.forEach((coord, slot) => {
@@ -598,10 +614,12 @@ export class DumDarbarEngine {
 
     if (tex) {
       const sp = new Sprite(tex);
-      const targetH = tier >= 5 ? 360 : tier >= 3 ? 320 : 255;
+      const targetH = tier >= 8 ? 388 : tier >= 5 ? 360 : tier >= 3 ? 320 : 255;
       const scale = targetH / tex.height;
       sp.scale.set(scale);
       sp.anchor.set(0.5, 0.88);
+      const awningPreset = DECOR_PRESETS.awning.find((a) => a.key === (this.snapshot.shop?.decor?.awning ?? 'saffron'));
+      if (awningPreset) sp.tint = awningPreset.tint;
       wrap.addChild(sp);
       this.addShadow(p.x, p.y + 8, targetH * 0.44, targetH * 0.16, 0.24);
     }
@@ -615,11 +633,104 @@ export class DumDarbarEngine {
       });
     }
 
+    const lanternPreset = DECOR_PRESETS.lantern.find((l) => l.key === (this.snapshot.shop?.decor?.lantern ?? 'gold')) ?? DECOR_PRESETS.lantern[0];
     this.depthLayer.addChild(wrap);
     glowSpots.push(
-      { x: p.x - 42, y: p.y - 78, radius: 90, color: 0xf6bc46, baseAlpha: 0.45, phase: 0.3 },
-      { x: p.x + 48, y: p.y - 72, radius: 90, color: 0xe89b25, baseAlpha: 0.45, phase: 1.8 }
+      { x: p.x - 42, y: p.y - 78, radius: 90, color: lanternPreset.colorNum, baseAlpha: 0.48, phase: 0.3 },
+      { x: p.x + 48, y: p.y - 72, radius: 90, color: lanternPreset.colorNum, baseAlpha: 0.45, phase: 1.8 }
     );
+  }
+
+  private placeAdjacentBranches(
+    parentTier: number,
+    glowSpots: Array<{ x: number; y: number; radius: number; color: number; baseAlpha: number; phase: number }>
+  ): void {
+    // Connecting ornate Deccan archway gate between main shop & adjacent East Plaza
+    const archPos = gridToScreen(11.6, 4.6);
+    const archTex = getLoadedTexture('prop_archway_gate');
+    if (archTex) {
+      const aw = new Container();
+      aw.position.set(archPos.x, archPos.y);
+      aw.zIndex = depthSortKey(11.6, 4.6, 20);
+      const sp = new Sprite(archTex);
+      sp.scale.set(175 / archTex.height);
+      sp.anchor.set(0.5, 0.85);
+      aw.addChild(sp);
+      this.depthLayer.addChild(aw);
+      glowSpots.push({ x: archPos.x, y: archPos.y - 68, radius: 75, color: 0xf6bc46, baseAlpha: 0.42, phase: 1.1 });
+    }
+
+    const branches = this.snapshot.branches ?? [];
+    for (const def of BRANCH_SLOTS) {
+      const branch = branches.find((b) => b.branch_slot === def.slot);
+      const unlocked = parentTier >= def.minTier;
+      const p = gridToScreen(def.gx, def.gy);
+      const wrap = new Container();
+      wrap.position.set(p.x, p.y);
+      wrap.zIndex = depthSortKey(def.gx, def.gy, 22);
+
+      if (branch) {
+        const bKey = branch.tier >= 5 ? 'shop_tier5_palace' : branch.tier >= 3 ? 'shop_tier3_courtyard' : 'shop_tier1_cart';
+        const bTex = getLoadedTexture(bKey) ?? getLoadedTexture('shop_tier3_courtyard');
+        if (bTex) {
+          const sp = new Sprite(bTex);
+          sp.scale.set(220 / bTex.height);
+          sp.anchor.set(0.5, 0.88);
+          wrap.addChild(sp);
+        }
+        const badge = new Container();
+        badge.position.set(0, -165);
+        const bg = new Graphics();
+        bg.roundRect(-84, -22, 168, 40, 12)
+          .fill({ color: 0x2b1b12, alpha: 0.92 })
+          .stroke({ color: 0xf6bc46, width: 2 });
+        const title = new Text({
+          text: `${EMBLEM_META[branch.emblem]?.emoji ?? '👑'} ${branch.name.slice(0, 16)}`,
+          style: new TextStyle({
+            fontFamily: 'Plus Jakarta Sans, sans-serif',
+            fontSize: 12,
+            fontWeight: '800',
+            fill: 0xffe27a,
+          }),
+        });
+        title.anchor.set(0.5, 0.5);
+        title.y = -6;
+        const sub = new Text({
+          text: `T${branch.tier} · ${branch.plates_served}p · ${branch.handover_status === 'handed_over' ? 'Handed Over' : 'Visit / Handover'}`,
+          style: new TextStyle({
+            fontFamily: 'Plus Jakarta Sans, sans-serif',
+            fontSize: 9,
+            fontWeight: '700',
+            fill: 0xfbf3e4,
+          }),
+        });
+        sub.anchor.set(0.5, 0.5);
+        sub.y = 9;
+        badge.addChild(bg, title, sub);
+        wrap.addChild(badge);
+        glowSpots.push({ x: p.x, y: p.y - 60, radius: 95, color: 0xf6bc46, baseAlpha: 0.42, phase: def.slot * 1.2 });
+      } else {
+        const plotTex = getLoadedTexture('prop_sister_plot');
+        if (plotTex) {
+          const sp = new Sprite(plotTex);
+          sp.scale.set(220 / plotTex.width);
+          sp.anchor.set(0.5, 0.65);
+          sp.alpha = unlocked ? 1 : 0.55;
+          wrap.addChild(sp);
+        }
+        const b = this.makeCircleBadge(unlocked ? '+ Branch' : `🔒 T${def.minTier}`, unlocked ? 0x225a45 : 0x4e2f1e, unlocked ? 26 : 20);
+        b.position.set(0, -48);
+        wrap.addChild(b);
+      }
+
+      wrap.eventMode = 'static';
+      wrap.cursor = 'pointer';
+      wrap.on('pointertap', () => {
+        if (this.shouldIgnoreTap()) return;
+        this.callbacks.onSelectBranch?.(def.slot);
+      });
+      this.depthLayer.addChild(wrap);
+    }
   }
 
   private placeDecorTrees(): void {
@@ -982,7 +1093,9 @@ export class DumDarbarEngine {
     }
 
     const chotuActive =
-      !this.heroMode && this.snapshot.shop?.chotu_until && new Date(this.snapshot.shop.chotu_until).getTime() > Date.now();
+      !this.heroMode &&
+      ((this.snapshot.shop?.chotu_perm_level ?? 0) >= 1 ||
+        Boolean(this.snapshot.shop?.chotu_until && new Date(this.snapshot.shop.chotu_until).getTime() > Date.now()));
     if (chotuActive) {
       if (!this.chotuVisual) {
         this.chotuVisual = this.createChefVisual('Chotu', 0x8e6522, 5.2, 4.2);

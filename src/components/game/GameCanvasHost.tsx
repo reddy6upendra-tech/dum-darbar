@@ -40,6 +40,7 @@ export function GameCanvasHost({
         onSelectOrder: (o) => callbacksRef.current.onSelectOrder(o),
         onSelectDelivery: () => callbacksRef.current.onSelectDelivery(),
         onSelectUpgrades: () => callbacksRef.current.onSelectUpgrades(),
+        onSelectBranch: (slot) => callbacksRef.current.onSelectBranch?.(slot),
         onMoveChef: (gx, gy) => callbacksRef.current.onMoveChef(gx, gy),
       },
       heroMode

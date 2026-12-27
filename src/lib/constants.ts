@@ -19,8 +19,49 @@ export const TIER_INFO: Record<number, { name: string; minXp: number; nextXp: nu
   2: { name: 'Bazaar Tiffin Stall', minXp: 250, nextXp: 900, badge: 'T2', desc: 'Painted Deccan arches & courtyard seating' },
   3: { name: 'Irani Courtyard Café', minXp: 900, nextXp: 2500, badge: 'T3', desc: 'Checkerboard tiles, Samovar & scooter bay' },
   4: { name: 'Nizami Dastarkhwan', minXp: 2500, nextXp: 6500, badge: 'T4', desc: 'Carved jharokhas, fountain & twin ovens' },
-  5: { name: 'Charminar Heritage Palace', minXp: 6500, nextXp: 15000, badge: 'T5', desc: 'Marble domes overlooking golden Charminar' },
+  5: { name: 'Charminar Heritage Palace', minXp: 6500, nextXp: 15000, badge: 'T5', desc: 'Marble domes & Sister Plot #1 unlocked!' },
+  6: { name: 'Banjara Hills Bistro', minXp: 15000, nextXp: 30000, badge: 'T6', desc: 'Garden lanterns, premium catering & grand kitchen' },
+  7: { name: 'Jubilee Terrace Lounge', minXp: 30000, nextXp: 55000, badge: 'T7', desc: 'Skyline verandah & Sister Plot #2 unlocked!' },
+  8: { name: 'Golconda Grand Kitchen', minXp: 55000, nextXp: 95000, badge: 'T8', desc: 'Royal bastion ovens & master spice vault' },
+  9: { name: "Nizam's Royal Courtyard", minXp: 95000, nextXp: 160000, badge: 'T9', desc: 'Imperial banquet & Sister Plot #3 unlocked!' },
+  10: { name: 'Deccan Biryani Empire', minXp: 160000, nextXp: 250000, badge: 'T10', desc: 'Legendary dynasty spanning all Hyderabad' },
 };
+
+export const MAX_TIER = 10;
+
+export const BRANCH_SLOTS: Array<{ slot: number; minTier: number; fee: number; defaultCity: string; gx: number; gy: number }> = [
+  { slot: 1, minTier: 5, fee: 15000, defaultCity: 'Banjara Hills', gx: 13.8, gy: 4.5 },
+  { slot: 2, minTier: 7, fee: 30000, defaultCity: 'Jubilee Hills', gx: 13.8, gy: 8.6 },
+  { slot: 3, minTier: 9, fee: 60000, defaultCity: 'Hitec City', gx: 9.8, gy: 12.1 },
+];
+
+export const DECOR_PRESETS = {
+  awning: [
+    { key: 'saffron', label: 'Saffron Gold', hex: '#E89B25', tint: 0xffffff },
+    { key: 'terracotta', label: 'Terracotta', hex: '#C75D3B', tint: 0xffd7c8 },
+    { key: 'emerald', label: 'Nizam Emerald', hex: '#225A45', tint: 0xd8f5e5 },
+    { key: 'indigo', label: 'Deccan Indigo', hex: '#2B3A67', tint: 0xdce6ff },
+    { key: 'ivory', label: 'Pearl Ivory', hex: '#F6E9D2', tint: 0xfff8eb },
+  ],
+  lantern: [
+    { key: 'gold', label: 'Classic Gold', hex: '#F6BC46', colorNum: 0xf6bc46 },
+    { key: 'amber', label: 'Ember Amber', hex: '#EA580C', colorNum: 0xf97316 },
+    { key: 'rose', label: 'Rose Fanoos', hex: '#E11D48', colorNum: 0xfb7185 },
+    { key: 'moonlight', label: 'Moonlight', hex: '#93C5FD', colorNum: 0x93c5fd },
+  ],
+  rug: [
+    { key: 'royal_teal', label: 'Royal Teal', hex: '#1F6E6C', colorNum: 0x1f6e6c },
+    { key: 'crimson', label: 'Charminar Red', hex: '#8F2D2D', colorNum: 0x8f2d2d },
+    { key: 'saffron', label: 'Marigold Gold', hex: '#B4690E', colorNum: 0xb4690e },
+    { key: 'emerald', label: 'Garden Green', hex: '#225A45', colorNum: 0x225a45 },
+  ],
+} as const;
+
+export const CHOTU_UPGRADES = [
+  { level: 1, cost: 1200, label: 'Permanent Chotu', perk: 'Always fans active handis (no shift fee!)' },
+  { level: 2, cost: 3200, label: 'Auto-Sealer Chotu', perk: 'Auto-seals waiting parda handis + faster fan' },
+  { level: 3, cost: 6500, label: 'Master Apprentice', perk: 'Blazing coal fan speed during Rush Waves' },
+] as const;
 
 export const ROLE_INFO: Record<ShopRole, { label: string; color: string; perk: string; apronHex: number }> = {
   owner: { label: 'Head Chef', color: '#E89B25', perk: 'Roles & Passkey control', apronHex: 0xe89b25 },
@@ -82,6 +123,9 @@ export const RECIPE_EMOJI: Record<string, string> = {
   irani_chai: '🫖',
   double_ka_meetha: '🍮',
   royal_haleem: '🍲',
+  mirchi_salan: '🌶️',
+  pathar_gosht: '🥩',
+  qubani_meetha: '🍑',
 };
 
 export const INGREDIENT_EMOJI: Record<string, string> = {
@@ -102,6 +146,9 @@ export const INGREDIENT_EMOJI: Record<string, string> = {
   osmania: '🍪',
   bread_mix: '🍞',
   wheat: '🌾',
+  stone_spices: '🪨',
+  peanut_sesame: '🥜',
+  apricot: '🍑',
 };
 
 export function formatRupees(n: number): string {
@@ -114,7 +161,7 @@ export function computeRatingAvg(ratingSum: number, ratingCount: number): number
 
 export function computeTierProgress(xp: number, tier: number): number {
   const info = TIER_INFO[tier] ?? TIER_INFO[1];
-  if (tier >= 5) return 100;
+  if (tier >= MAX_TIER) return 100;
   const span = Math.max(1, info.nextXp - info.minXp);
   return Math.min(100, Math.max(0, ((xp - info.minXp) / span) * 100));
 }

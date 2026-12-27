@@ -5,6 +5,12 @@ import { generateSaltHex, generateShopCode, hashPasskey } from '../_shared/crypt
 
 const VALID_EMBLEMS = new Set(['handi', 'charminar', 'teapot', 'crown', 'peacock', 'crescent']);
 
+const BRANCH_RULES: Record<number, { minTier: number; fee: number; defaultCity: string }> = {
+  1: { minTier: 5, fee: 15000, defaultCity: 'Banjara Hills' },
+  2: { minTier: 7, fee: 30000, defaultCity: 'Jubilee Hills' },
+  3: { minTier: 9, fee: 60000, defaultCity: 'Hitec City' },
+};
+
 const STARTER_INVENTORY: Array<[string, number]> = [
   ['basmati', 16],
   ['chicken', 12],
@@ -23,6 +29,9 @@ const STARTER_INVENTORY: Array<[string, number]> = [
   ['osmania', 10],
   ['bread_mix', 6],
   ['wheat', 6],
+  ['stone_spices', 6],
+  ['peanut_sesame', 6],
+  ['apricot', 6],
 ];
 
 const STARTER_EQUIPMENT: Array<[string, string]> = [
@@ -70,17 +79,27 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = await req.json();
-    const name = String(body.name ?? '').trim();
+    const isQuickStart = body.mode === 'quick_start';
+    const parentShopId = typeof body.parentShopId === 'string' && body.parentShopId ? body.parentShopId : null;
+    const branchSlot = parentShopId ? Number(body.branchSlot ?? 1) : null;
+    const branchCity = parentShopId ? String(body.branchCity ?? BRANCH_RULES[branchSlot ?? 1]?.defaultCity ?? 'Banjara Hills').trim().slice(0, 32) : null;
+
+    const rawName = String(body.name ?? '').trim();
+    const name = isQuickStart ? `Kitchen ${Math.floor(100 + Math.random() * 900)}` : rawName;
     const tagline = String(body.tagline ?? 'Fresh Kacchi Dum, Sealed with Love').trim().slice(0, 72);
-    const passkey = String(body.passkey ?? '').trim();
-    const displayName = String(body.displayName ?? '').trim().slice(0, 24);
+    const passkey = isQuickStart
+      ? `qs-${crypto.randomUUID().slice(0, 12)}`
+      : String(body.passkey ?? '').trim();
+    const displayName = isQuickStart
+      ? (String(body.displayName ?? '').trim().slice(0, 24) || 'Chef')
+      : String(body.displayName ?? '').trim().slice(0, 24);
     const avatarVariant = Math.min(5, Math.max(1, Number(body.avatarVariant ?? 1)));
     const emblem = VALID_EMBLEMS.has(body.emblem) ? String(body.emblem) : 'handi';
 
     if (name.length < 3 || name.length > 36) {
       return jsonResponse({ error: 'Shop name must be 3–36 characters.' }, 400);
     }
-    if (passkey.length < 4 || passkey.length > 32) {
+    if (!isQuickStart && (passkey.length < 4 || passkey.length > 32)) {
       return jsonResponse({ error: 'Shop passkey must be 4–32 characters.' }, 400);
     }
     if (displayName.length < 2) {
@@ -88,6 +107,48 @@ Deno.serve(async (req: Request) => {
     }
 
     const admin = createClient(supabaseUrl, serviceKey);
+
+    // If opening an adjacent Sister Restaurant, validate parent ownership, tier & atomic founding fee!
+    let deductedFee = 0;
+    if (parentShopId) {
+      const rule = branchSlot ? BRANCH_RULES[branchSlot] : undefined;
+      if (!rule || !branchSlot) {
+        return jsonResponse({ error: 'Invalid branch plot slot (1–3).' }, 400);
+      }
+
+      const { data: parentShop } = await admin
+        .from('shops')
+        .select('id, owner_id, tier, rupees, name')
+        .eq('id', parentShopId)
+        .maybeSingle();
+
+      if (!parentShop || parentShop.owner_id !== user.id) {
+        return jsonResponse({ error: 'Only the Head Chef of the parent shop can open a sister restaurant.' }, 403);
+      }
+      if (parentShop.tier < rule.minTier) {
+        return jsonResponse({ error: `Reach Tier ${rule.minTier} to unlock Branch Plot #${branchSlot}.` }, 400);
+      }
+
+      const { data: existingBranch } = await admin
+        .from('shops')
+        .select('id')
+        .eq('parent_shop_id', parentShopId)
+        .eq('branch_slot', branchSlot)
+        .maybeSingle();
+      if (existingBranch) {
+        return jsonResponse({ error: `Branch Plot #${branchSlot} already has a restaurant.` }, 409);
+      }
+
+      const { data: okDeduct } = await admin.rpc('internal_deduct_shop_rupees', {
+        p_shop_id: parentShopId,
+        p_amount: rule.fee,
+        p_description: `Founded sister restaurant "${name}" in ${branchCity}`,
+      });
+      if (!okDeduct) {
+        return jsonResponse({ error: `Need ₹${rule.fee.toLocaleString('en-IN')} in parent treasury to open this branch.` }, 400);
+      }
+      deductedFee = rule.fee;
+    }
 
     // Ensure unique shop code
     let shopCode = '';
@@ -104,6 +165,9 @@ Deno.serve(async (req: Request) => {
       }
     }
     if (!shopCode) {
+      if (parentShopId && deductedFee > 0) {
+        await admin.rpc('internal_deduct_shop_rupees', { p_shop_id: parentShopId, p_amount: -deductedFee, p_description: 'Refund: shop code allocation failed' });
+      }
       return jsonResponse({ error: 'Could not allocate unique shop code. Try again.' }, 500);
     }
 
@@ -125,16 +189,23 @@ Deno.serve(async (req: Request) => {
         tagline,
         emblem,
         owner_id: user.id,
-        rupees: 1500,
+        rupees: parentShopId ? 2500 : 1500,
+        is_quick_start: isQuickStart,
+        parent_shop_id: parentShopId,
+        branch_slot: branchSlot,
+        branch_city: branchCity,
+        handover_status: parentShopId ? 'owner_run' : 'none',
       })
-      .select('id, shop_code, name, tagline, emblem, tier')
+      .select('id, shop_code, name, tagline, emblem, tier, is_quick_start, parent_shop_id, branch_slot, branch_city')
       .single();
 
     if (shopErr || !shop) {
+      if (parentShopId && deductedFee > 0) {
+        await admin.rpc('internal_deduct_shop_rupees', { p_shop_id: parentShopId, p_amount: -deductedFee, p_description: 'Refund: branch creation failed' });
+      }
       return jsonResponse({ error: shopErr?.message ?? 'Failed to create shop' }, 500);
     }
 
-    // Store salted PBKDF2 passkey hash in private schema
     const { error: secretErr } = await admin.rpc('internal_set_shop_secret', {
       p_shop_id: shop.id,
       p_salt: salt,
@@ -142,8 +213,10 @@ Deno.serve(async (req: Request) => {
     });
 
     if (secretErr) {
-      // Roll back shop if secret insert failed
       await admin.from('shops').delete().eq('id', shop.id);
+      if (parentShopId && deductedFee > 0) {
+        await admin.rpc('internal_deduct_shop_rupees', { p_shop_id: parentShopId, p_amount: -deductedFee, p_description: 'Refund: secret setup failed' });
+      }
       return jsonResponse({ error: 'Failed to secure shop passkey' }, 500);
     }
 
@@ -196,7 +269,25 @@ Deno.serve(async (req: Request) => {
       }))
     );
 
-    // Seed two welcoming starter customer orders
+    // 10-second FIRST WIN: seed 1 Chicken Dum handi already 80% steamed (~8s left!)
+    const nowMs = Date.now();
+    await admin.from('cooking_jobs').insert({
+      shop_id: shop.id,
+      station_slot: 0,
+      recipe_key: 'chicken_dum',
+      batch_size: 4,
+      portions_left: 4,
+      quality_score: 4.7,
+      stage: 'dum',
+      started_by: user.id,
+      sealed_by: user.id,
+      last_touched_by: user.id,
+      last_touched_name: displayName,
+      started_at: new Date(nowMs - 40_000).toISOString(),
+      completes_at: new Date(nowMs + 8_000).toISOString(),
+      fan_count: 1,
+    });
+
     await admin.from('customer_orders').insert([
       {
         shop_id: shop.id,
@@ -208,7 +299,7 @@ Deno.serve(async (req: Request) => {
         reward_rupees: 180,
         bonus_tip: 35,
         table_slot: 0,
-        expires_at: new Date(Date.now() + 260_000).toISOString(),
+        expires_at: new Date(nowMs + 300_000).toISOString(),
       },
       {
         shop_id: shop.id,
@@ -223,15 +314,15 @@ Deno.serve(async (req: Request) => {
         reward_rupees: 240,
         bonus_tip: 48,
         table_slot: 1,
-        expires_at: new Date(Date.now() + 300_000).toISOString(),
+        expires_at: new Date(nowMs + 340_000).toISOString(),
       },
     ]);
 
     await admin.from('task_board').insert([
       {
         shop_id: shop.id,
-        task_type: 'cook',
-        note: 'Seal a Chicken Dum handi & fan coals!',
+        task_type: 'serve',
+        note: 'Handi #1 is almost done — serve Farhan in 1 tap!',
         priority: 3,
         created_by: user.id,
       },
@@ -249,8 +340,10 @@ Deno.serve(async (req: Request) => {
       actor_id: user.id,
       actor_name: displayName,
       event_type: 'opening',
-      amount_rupees: 1500,
-      description: 'Opening seed treasury for your Old City biryani cart!',
+      amount_rupees: parentShopId ? 2500 : 1500,
+      description: parentShopId
+        ? `Grand opening seed treasury for ${branchCity} sister branch!`
+        : 'Opening seed treasury for your Old City biryani cart!',
     });
 
     return jsonResponse({ shop }, 201);

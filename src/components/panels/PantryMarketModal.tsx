@@ -5,12 +5,15 @@ import { ParchmentCard } from '../common/ParchmentCard';
 import { BrassButton } from '../common/BrassButton';
 
 export function PantryMarketModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { shop, equipment, inventory, catalogIngredients, buyInventory } = useShopStore();
+  const { shop, equipment, inventory, catalogIngredients, buyInventory, restockLowItems } = useShopStore();
   if (!open || !shop) return null;
 
   const invMap = new Map(inventory.map((i) => [i.item_key, i]));
   const brokerLvl = equipment.find((e) => e.equipment_key === 'broker_deal')?.level ?? 1;
   const discountMult = Math.pow(0.93, Math.max(0, brokerLvl - 1));
+  const lowCount = catalogIngredients.filter(
+    (ing) => ing.unlock_tier <= shop.tier && Math.floor(invMap.get(ing.key)?.qty ?? 0) < 4
+  ).length;
 
   return (
     <div role="dialog" aria-modal="true" aria-label="Spice and Pantry Depot" className="fixed inset-0 z-50 flex items-center justify-center bg-[#1A0E07]/70 p-4 backdrop-blur-sm">
@@ -26,9 +29,16 @@ export function PantryMarketModal({ open, onClose }: { open: boolean; onClose: (
           </div>
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 pr-8">
             <h2 className="font-[var(--font-display)] text-2xl font-bold text-[#2B1B12]">Spice & Pantry Depot</h2>
-            <span className="rounded-xl bg-[#2B1B12] px-3 py-1 text-sm font-extrabold tabular-nums text-[#FFE27A]">
-              Treasury: {formatRupees(shop.rupees)}
-            </span>
+            <div className="flex items-center gap-2">
+              {lowCount > 0 && (
+                <BrassButton size="sm" variant="saffron" onClick={() => void restockLowItems(4)}>
+                  Restock Low ({lowCount})
+                </BrassButton>
+              )}
+              <span className="rounded-xl bg-[#2B1B12] px-3 py-1 text-sm font-extrabold tabular-nums text-[#FFE27A]">
+                {formatRupees(shop.rupees)}
+              </span>
+            </div>
           </div>
           {brokerLvl > 1 && (
             <p className="mt-1 text-xs font-bold text-[#225A45]">
